@@ -18,6 +18,51 @@ val keystoreProperties = Properties().apply {
 }
 val hasUploadKey = keystoreProperties.getProperty("storeFile") != null
 
+/**
+ * Cloud sync settings, read straight out of `app/google-services.json` — the file the Firebase
+ * console hands out — rather than through the google-services Gradle plugin, which would fail the
+ * build for anyone without the file. No file: every value is empty, and the app builds and runs
+ * as the local-only app, with no sign-in offered. See docs/SYNC_SETUP.md.
+ */
+class FirebaseValues(val apiKey: String, val appId: String, val projectId: String, val webClientId: String)
+
+fun firebaseValuesFor(packageName: String): FirebaseValues {
+    val file = file("google-services.json")
+    if (!file.exists()) return FirebaseValues("", "", "", "")
+    @Suppress("UNCHECKED_CAST")
+    val json = groovy.json.JsonSlurper().parse(file) as Map<String, Any?>
+    val project = json["project_info"] as? Map<String, Any?> ?: emptyMap()
+    @Suppress("UNCHECKED_CAST")
+    val clients = (json["client"] as? List<Map<String, Any?>>).orEmpty()
+    fun pkg(c: Map<String, Any?>) =
+        ((c["client_info"] as? Map<*, *>)?.get("android_client_info") as? Map<*, *>)?.get("package_name")
+    // The debug build has its own package; fall back to the release entry if it is not registered.
+    val client = clients.firstOrNull { pkg(it) == packageName }
+        ?: clients.firstOrNull { pkg(it) == "com.auvro.todowidget" }
+        ?: clients.firstOrNull()
+        ?: return FirebaseValues("", "", "", "")
+    val appId = (client["client_info"] as? Map<*, *>)?.get("mobilesdk_app_id") as? String ?: ""
+    val apiKey = ((client["api_key"] as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("current_key") as? String ?: ""
+    // The *web* OAuth client (type 3) is what Google sign-in is asked for a token on behalf of.
+    val webClients = clients.flatMap { c ->
+        val direct = (c["oauth_client"] as? List<*>).orEmpty()
+        val other = (((c["services"] as? Map<*, *>)?.get("appinvite_service") as? Map<*, *>)
+            ?.get("other_platform_oauth_client") as? List<*>).orEmpty()
+        direct + other
+    }.mapNotNull { it as? Map<*, *> }
+    val webClientId = webClients.firstOrNull { (it["client_type"] as? Number)?.toInt() == 3 }
+        ?.get("client_id") as? String ?: ""
+    return FirebaseValues(apiKey, appId, project["project_id"] as? String ?: "", webClientId)
+}
+
+fun com.android.build.api.dsl.ApplicationBuildType.firebaseFields(packageName: String) {
+    val values = firebaseValuesFor(packageName)
+    buildConfigField("String", "FIREBASE_API_KEY", "\"${values.apiKey}\"")
+    buildConfigField("String", "FIREBASE_APP_ID", "\"${values.appId}\"")
+    buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${values.projectId}\"")
+    buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${values.webClientId}\"")
+}
+
 android {
     // The Kotlin package, and what every relative <activity android:name=".…"> resolves against.
     // Deliberately not the same as applicationId: the id is the app's permanent Play identity,
@@ -31,8 +76,8 @@ android {
         targetSdk = 36
         // Play refuses a second upload at the same code, so any build meant to replace what is
         // already up there has to move past it.
-        versionCode = 8
-        versionName = "1.2.1"
+        versionCode = 9
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -63,10 +108,12 @@ android {
                 "proguard-rules.pro",
             )
             if (hasUploadKey) signingConfig = signingConfigs.getByName("release")
+            firebaseFields("com.auvro.todowidget")
         }
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            firebaseFields("com.auvro.todowidget.debug")
         }
     }
 
@@ -77,6 +124,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -125,6 +173,15 @@ dependencies {
     // which Glance happens to pull in as well. Declared here because the widget code imports it
     // directly, rather than relying on Glance's transitive copy staying put.
     implementation(libs.androidx.datastore.preferences)
+
+    // Optional sign-in and sync with the PC app. Inert unless the user signs in; see CloudConfig.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
+    implementation(libs.kotlinx.coroutines.play.services)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

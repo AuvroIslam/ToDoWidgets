@@ -61,9 +61,15 @@ fun TodoApp(
     var showNewListDialog by remember { mutableStateOf(false) }
     var pinTarget by remember { mutableStateOf<String?>(null) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showAccount by remember { mutableStateOf(false) }
 
     val themePreference = remember(context) { AppGraph.get(context).theme }
     val themeMode by themePreference.mode.collectAsState()
+
+    val cloud = remember(context) { AppGraph.get(context).cloud }
+    val account by cloud.account.collectAsState()
+    // Read off the cheap flag at first, then off Firebase once the account screen has started it.
+    val syncOn: Boolean? = if (!account.available) null else account.user != null || cloud.isSignedIn
 
     LaunchedEffect(requestNonce) {
         if (requestedListId != null) viewModel.openList(requestedListId)
@@ -110,6 +116,8 @@ fun TodoApp(
                 onAddWidget = { pinTarget = it },
                 themeMode = themeMode,
                 onTheme = { showThemeDialog = true },
+                syncOn = syncOn,
+                onAccount = { showAccount = true },
                 modifier = Modifier.fillMaxWidth().widthIn(max = 640.dp),
             )
         }
@@ -137,6 +145,10 @@ fun TodoApp(
             onPick = { themePreference.set(it) },
             onDismiss = { showThemeDialog = false },
         )
+    }
+
+    if (showAccount) {
+        AccountDialog(onDismiss = { showAccount = false })
     }
 
     val pinListId = pinTarget

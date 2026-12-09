@@ -2,6 +2,9 @@ package com.simpletodo
 
 import android.app.Application
 import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.simpletodo.widget.DailyResetRunner
 import com.simpletodo.widget.WidgetRenderer
 import com.simpletodo.widget.WidgetSync
@@ -39,5 +42,17 @@ class TodoApplication : Application() {
                         .onFailure { Log.w(TAG, "Widget redraw failed", it) }
                 }
         }
+
+        // Optional sync. Every piece of it checks "signed in?" first, so for someone who never
+        // signs in this costs a SharedPreferences read and nothing else.
+        val cloud = container.cloud
+        cloud.start()
+        container.appScope.launch {
+            container.repository.localEdits.collect { cloud.onLocalEdit() }
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) = cloud.onForeground()
+            override fun onStop(owner: LifecycleOwner) = cloud.onBackground()
+        })
     }
 }

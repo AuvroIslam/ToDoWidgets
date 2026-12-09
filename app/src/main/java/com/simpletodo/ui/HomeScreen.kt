@@ -49,6 +49,8 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Widgets
@@ -137,6 +139,8 @@ fun HomeScreen(
     onAddWidget: (String) -> Unit,
     themeMode: ThemeMode,
     onTheme: () -> Unit,
+    syncOn: Boolean?,
+    onAccount: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val lists = snapshot.lists
@@ -252,6 +256,8 @@ fun HomeScreen(
                 },
                 themeMode = themeMode,
                 onTheme = onTheme,
+                syncOn = syncOn,
+                onAccount = onAccount,
                 hasCompleted = completed.isNotEmpty(),
             )
         },
@@ -508,6 +514,9 @@ private fun HomeHeader(
     onShare: () -> Unit,
     themeMode: ThemeMode,
     onTheme: () -> Unit,
+    /** null when this build offers no sync at all, and the item is left out. */
+    syncOn: Boolean?,
+    onAccount: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -629,6 +638,25 @@ private fun HomeHeader(
                         },
                         onClick = { menuOpen = false; onTheme() },
                     )
+                    if (syncOn != null) {
+                        DropdownMenuItem(
+                            text = { Text("Sync & devices") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (syncOn) Icons.Rounded.CloudDone else Icons.Rounded.Cloud,
+                                    contentDescription = null,
+                                )
+                            },
+                            trailingIcon = {
+                                Text(
+                                    text = if (syncOn) "On" else "Off",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            onClick = { menuOpen = false; onAccount() },
+                        )
+                    }
                 }
             }
         }

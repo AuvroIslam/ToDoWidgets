@@ -36,6 +36,19 @@ class TodoRepository(
     /** Emits the new revision after every successful write. Used to push widget updates. */
     val changes: SharedFlow<Long> = _changes
 
+    private val _localEdits = MutableSharedFlow<Long>(
+        replay = 0,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /**
+     * Like [changes], but only for edits made on this device — not for what sync brought in from
+     * another one. This is what asks sync to push; were it [changes], every pull would ask for a
+     * push of what it had just pulled.
+     */
+    val localEdits: SharedFlow<Long> = _localEdits
+
     suspend fun current(): TodoSnapshot = snapshot.first()
 
     // ---------------------------------------------------------------- lists
@@ -302,14 +315,40 @@ class TodoRepository(
         current.copy(widgetBindings = current.widgetBindings - stale)
     }
 
-    // --------------------------------------------------------------- helper
+    // ----------------------------------------------------------------- sync
 
-    private suspend inline fun mutate(crossinline block: (TodoSnapshot) -> TodoSnapshot) {
+    /**
+     * Writes what sync settled on. Unlike every other write this one is *not* stamped: the stamps
+     * it carries are the ones that won, and restamping them with "now" would make this device's
+     * copy look newer than the edit it came from.
+     *
+     * [transform] runs inside the atomic update, against the state as it is at that moment, so an
+     * edit made on this device while sync was talking to the server is merged rather than lost.
+     */
+    suspend fun applySync(transform: (TodoSnapshot) -> TodoSnapshot): TodoSnapshot {
         val updated = store.updateData { current ->
-            val next = block(current)
+            val next = transform(current)
             if (next == current) current else next.copy(revision = current.revision + 1)
         }
         _changes.tryEmit(updated.revision)
+        return updated
+    }
+
+    // --------------------------------------------------------------- helper
+
+    private suspend inline fun mutate(crossinline block: (TodoSnapshot) -> TodoSnapshot) {
+        var edited = false
+        val updated = store.updateData { current ->
+            val next = block(current)
+            if (next == current) {
+                current
+            } else {
+                edited = true
+                SyncStamps.stamp(current, next, now()).copy(revision = current.revision + 1)
+            }
+        }
+        _changes.tryEmit(updated.revision)
+        if (edited) _localEdits.tryEmit(updated.revision)
     }
 }
 

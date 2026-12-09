@@ -13,6 +13,9 @@ object TodoLimits {
     const val LIST_NAME_MAX = 40
     const val MAX_LISTS = 100
     const val MAX_TASKS_PER_LIST = 1000
+
+    /** How long a deletion is remembered for sync. A device offline for longer may bring it back. */
+    const val TOMBSTONE_TTL_MS = 30L * 24 * 60 * 60 * 1000
 }
 
 data class Task(
@@ -23,6 +26,11 @@ data class Task(
     val completedAt: Long? = null,
     /** A web link the task points at, e.g. a post shared in from another app. */
     val url: String? = null,
+    /**
+     * When this task last changed, on any device. Only sync reads it: it is how a tick on the PC
+     * and an edit on the phone are told apart. Stamped by the repository, never by callers.
+     */
+    val updatedAt: Long = 0L,
 )
 
 data class TodoList(
@@ -35,6 +43,15 @@ data class TodoList(
     val resetsDaily: Boolean = false,
     /** The [DailyReset.dayOf] this list was last reset on (or switched to daily on). */
     val lastResetDay: Long = 0L,
+    /** When the list's own settings (name, colour, daily) last changed. For sync. */
+    val updatedAt: Long = 0L,
+    /** When the order of its tasks was last changed by hand. For sync. */
+    val orderUpdatedAt: Long = 0L,
+    /**
+     * Task id -> when it was deleted. Remembered (for [TodoLimits.TOMBSTONE_TTL_MS]) so a delete
+     * reaches the other devices instead of the task coming back from one that still has it.
+     */
+    val deletedTasks: Map<String, Long> = emptyMap(),
 ) {
     val activeTasks: List<Task> get() = tasks.filter { !it.isDone }
     val completedTasks: List<Task> get() = tasks.filter { it.isDone }
@@ -56,6 +73,10 @@ data class TodoSnapshot(
     val lists: List<TodoList> = emptyList(),
     val widgetBindings: Map<Int, String> = emptyMap(),
     val revision: Long = 0L,
+    /** List id -> when it was deleted. The list-level counterpart of [TodoList.deletedTasks]. */
+    val deletedLists: Map<String, Long> = emptyMap(),
+    /** When the order of the lists was last changed by hand. For sync. */
+    val listOrderUpdatedAt: Long = 0L,
 ) {
     fun listById(id: String?): TodoList? = id?.let { lists.firstOrNull { l -> l.id == it } }
 
@@ -88,6 +109,7 @@ fun defaultSnapshot(now: Long, idFactory: () -> String): TodoSnapshot {
                 accent = 0,
                 createdAt = now,
                 tasks = emptyList(),
+                updatedAt = now,
             ),
         ),
         revision = 1L,

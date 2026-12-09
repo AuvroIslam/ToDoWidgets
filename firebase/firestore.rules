@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// TodoWidget sync. See docs/SYNC_SETUP.md.
+//
+//   users/{uid}                 list order          owner (Google sign-in) + linked PCs read
+//   users/{uid}/lists/{id}      one doc per list    owner + linked PCs read/write
+//   users/{uid}/devices/{pcId}  linked PCs          owner manages; a PC may see/remove itself
+//   pairCodes/{code}            a PC's offer        PC creates; the owner's phone claims it
+//
+// A PC signs in anonymously and never holds the owner's credentials. It is let into an account
+// only by a devices/{its uid} document, and only the signed-in owner can write one of those.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isAnonymous() {
+      return request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+    function isOwner(uid) {
+      return signedIn() && !isAnonymous() && request.auth.uid == uid;
+    }
+    function isLinkedPc(uid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(uid)/devices/$(request.auth.uid));
+    }
+    function canUse(uid) {
+      return isOwner(uid) || isLinkedPc(uid);
+    }
+    // Every write carries the server's own time, which is what devices read changes "since".
+    function stamped() {
+      return request.resource.data.serverUpdatedAt == request.time;
+    }
+
+    match /users/{uid} {
+      allow read: if canUse(uid);
+      allow create, update: if isOwner(uid) && stamped();
+      allow delete: if isOwner(uid);
+
+      match /lists/{listId} {
+        allow read: if canUse(uid);
+        allow create, update: if canUse(uid) && stamped() && listId.size() <= 64;
+        // Deleting a list is a tombstone (an update); removing the document is account deletion.
+        allow delete: if isOwner(uid);
+      }
+
+      match /devices/{deviceId} {
+        allow read: if isOwner(uid) || (signedIn() && request.auth.uid == deviceId);
+        allow create, update: if isOwner(uid)
+          && deviceId != uid
+          && request.resource.data.keys().hasOnly(['name', 'platform', 'linkedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 60;
+        // The owner removes a PC from the phone; a PC can also disconnect itself.
+        allow delete: if isOwner(uid) || (signedIn() && request.auth.uid == deviceId);
+      }
+    }
+
+    match /pairCodes/{code} {
+      // Only by exact code: nobody can list the codes on offer.
+      allow get: if signedIn();
+      allow list: if false;
+
+      allow create: if signedIn()
+        && code.size() == 8
+        && request.resource.data.keys().hasOnly(['pcUid', 'deviceName', 'platform', 'createdAt', 'expiresAt'])
+        && request.resource.data.pcUid == request.auth.uid
+        && request.resource.data.deviceName is string
+        && request.resource.data.deviceName.size() <= 60
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt <= request.time + duration.value(15, 'm');
+
+      // Claimed once, by a signed-in owner, before it expires, touching nothing but the claim.
+      allow update: if signedIn() && !isAnonymous()
+        && !('ownerUid' in resource.data)
+        && resource.data.expiresAt > request.time
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['ownerUid', 'ownerName', 'claimedAt']);
+
+      allow delete: if signedIn() && resource.data.pcUid == request.auth.uid;
+    }
+  }
+}

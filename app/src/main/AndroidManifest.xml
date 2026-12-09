@@ -1,7 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Only used after the user opts in to sign-in and sync; the app never connects otherwise. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!--
+        Merged in by androidx.credentials for its passkey and biometric prompts. Google sign-in, the
+        only thing this app asks Credential Manager for, needs neither.
+    -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
 
     <application
         android:name=".TodoApplication"
@@ -135,6 +144,15 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/todo_widget_xlarge" />
         </receiver>
+
+        <!--
+            Firebase is started by hand, and only for someone who has signed in (see CloudConfig).
+            Its auto-start provider would otherwise run on every launch and every widget tap.
+        -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
 
         <receiver
             android:name=".widget.WidgetBootReceiver"

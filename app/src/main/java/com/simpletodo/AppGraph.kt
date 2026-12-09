@@ -6,6 +6,7 @@ import com.simpletodo.data.TodoRepository
 import com.simpletodo.data.TodoSnapshot
 import com.simpletodo.data.TodoStore
 import com.simpletodo.data.ThemePreference
+import com.simpletodo.sync.CloudSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +24,9 @@ class AppContainer(context: Context) {
     val store: DataStore<TodoSnapshot> = TodoStore.create(applicationContext, appScope)
     val repository: TodoRepository = TodoRepository(store)
     val theme: ThemePreference = ThemePreference(applicationContext)
+
+    /** The optional account and sync. Inert — Firebase not even started — unless signed in. */
+    val cloud: CloudSync by lazy { CloudSync(applicationContext, repository, appScope) }
 }
 
 object AppGraph {

@@ -25,3 +25,8 @@ PLAYSTORE_RELEASE.md
 CLAUDE.md
 .claude/
 
+
+# Cloud sync configuration for your own Firebase project (see docs/SYNC_SETUP.md).
+app/google-services.json
+desktop/.env
+firebase-debug.log

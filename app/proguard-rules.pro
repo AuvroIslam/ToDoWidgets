@@ -40,3 +40,10 @@
 -keep class * extends androidx.work.ListenableWorker {
     <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+
+# Credential Manager finds its Play services provider by class name at runtime. This is the rule
+# the androidx.credentials docs give for minified builds; without it sign-in fails in release only.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** {
+  *;
+}

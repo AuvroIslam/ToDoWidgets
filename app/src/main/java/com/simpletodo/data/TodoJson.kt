@@ -33,10 +33,19 @@ object TodoJson {
     private const val KEY_COMPLETED = "completedAt"
     private const val KEY_URL = "url"
 
+    // Sync bookkeeping. All optional, so files written before sync existed still read cleanly.
+    private const val KEY_UPDATED = "upd"
+    private const val KEY_ORDER_UPDATED = "ordUpd"
+    private const val KEY_DELETED_TASKS = "delTasks"
+    private const val KEY_DELETED_LISTS = "delLists"
+    private const val KEY_LIST_ORDER_UPDATED = "listOrdUpd"
+
     fun encode(snapshot: TodoSnapshot): String {
         val root = JSONObject()
         root.put(KEY_VERSION, SCHEMA_VERSION)
         root.put(KEY_REVISION, snapshot.revision)
+        if (snapshot.listOrderUpdatedAt != 0L) root.put(KEY_LIST_ORDER_UPDATED, snapshot.listOrderUpdatedAt)
+        if (snapshot.deletedLists.isNotEmpty()) root.put(KEY_DELETED_LISTS, stampsToJson(snapshot.deletedLists))
 
         val lists = JSONArray()
         for (list in snapshot.lists) {
@@ -49,6 +58,9 @@ object TodoJson {
                 listObj.put(KEY_DAILY, true)
                 listObj.put(KEY_RESET_DAY, list.lastResetDay)
             }
+            listObj.put(KEY_UPDATED, list.updatedAt)
+            if (list.orderUpdatedAt != 0L) listObj.put(KEY_ORDER_UPDATED, list.orderUpdatedAt)
+            if (list.deletedTasks.isNotEmpty()) listObj.put(KEY_DELETED_TASKS, stampsToJson(list.deletedTasks))
 
             val tasks = JSONArray()
             for (task in list.tasks) {
@@ -59,6 +71,7 @@ object TodoJson {
                 taskObj.put(KEY_CREATED, task.createdAt)
                 if (task.completedAt != null) taskObj.put(KEY_COMPLETED, task.completedAt)
                 if (task.url != null) taskObj.put(KEY_URL, task.url)
+                taskObj.put(KEY_UPDATED, task.updatedAt)
                 tasks.put(taskObj)
             }
             listObj.put(KEY_TASKS, tasks)
@@ -100,11 +113,12 @@ object TodoJson {
                 val title = sanitizeTaskTitle(taskObj.optString(KEY_TITLE))
                 if (title.isEmpty()) continue
                 val isDone = taskObj.optBoolean(KEY_DONE, false)
+                val createdAt = taskObj.optLong(KEY_CREATED, 0L)
                 tasks += Task(
                     id = taskId,
                     title = title,
                     isDone = isDone,
-                    createdAt = taskObj.optLong(KEY_CREATED, 0L),
+                    createdAt = createdAt,
                     completedAt = if (taskObj.has(KEY_COMPLETED) && !taskObj.isNull(KEY_COMPLETED)) {
                         taskObj.optLong(KEY_COMPLETED)
                     } else if (isDone) {
@@ -113,18 +127,24 @@ object TodoJson {
                         null
                     },
                     url = TaskLinks.sanitize(taskObj.optString(KEY_URL)),
+                    // Files from before sync carry no stamp; the creation time is the best stand-in.
+                    updatedAt = taskObj.optLong(KEY_UPDATED, createdAt),
                 )
                 if (tasks.size >= TodoLimits.MAX_TASKS_PER_LIST) break
             }
 
+            val listCreated = listObj.optLong(KEY_CREATED, 0L)
             lists += TodoList(
                 id = id,
                 name = name,
                 accent = listObj.optInt(KEY_ACCENT, 0).mod(ACCENT_COUNT),
-                createdAt = listObj.optLong(KEY_CREATED, 0L),
+                createdAt = listCreated,
                 tasks = tasks,
                 resetsDaily = listObj.optBoolean(KEY_DAILY, false),
                 lastResetDay = listObj.optLong(KEY_RESET_DAY, 0L),
+                updatedAt = listObj.optLong(KEY_UPDATED, listCreated),
+                orderUpdatedAt = listObj.optLong(KEY_ORDER_UPDATED, 0L),
+                deletedTasks = stampsFromJson(listObj.optJSONObject(KEY_DELETED_TASKS)) - seenTaskIds,
             )
             if (lists.size >= TodoLimits.MAX_LISTS) break
         }
@@ -146,7 +166,24 @@ object TodoJson {
             lists = lists,
             widgetBindings = bindings,
             revision = root.optLong(KEY_REVISION, 0L),
+            deletedLists = stampsFromJson(root.optJSONObject(KEY_DELETED_LISTS)) - seenListIds,
+            listOrderUpdatedAt = root.optLong(KEY_LIST_ORDER_UPDATED, 0L),
         )
+    }
+
+    private fun stampsToJson(stamps: Map<String, Long>): JSONObject =
+        JSONObject().apply { stamps.forEach { (id, at) -> put(id, at) } }
+
+    private fun stampsFromJson(obj: JSONObject?): Map<String, Long> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, Long>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val at = obj.optLong(key, 0L)
+            if (key.isNotBlank() && at > 0L) out[key] = at
+        }
+        return out
     }
 
     fun sanitizeTaskTitle(raw: String?): String =

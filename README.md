@@ -13,7 +13,8 @@ Add, tick, edit and delete — without ever opening the app.
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![Glance](https://img.shields.io/badge/Glance-FCBA15)
 ![No ads](https://img.shields.io/badge/ads-none-success)
-![No internet](https://img.shields.io/badge/INTERNET%20permission-none-success)
+![Windows](https://img.shields.io/badge/Windows-desktop%20widgets-0078D4?logo=windows&logoColor=white)
+![Account](https://img.shields.io/badge/account-optional-success)
 
 <br />
 
@@ -35,7 +36,7 @@ I kept installing to-do apps and kept uninstalling them for the same three reaso
 - **Ads.** A banner inside a to-do list, and an interstitial between me and the thing I was about to write down.
 - **Too many features.** Projects, labels, priorities, sub-tasks, streaks, collaboration. I wanted a list. I got a project management suite.
 
-**TodoWidget is the opposite of all three.** The widget **is** the app. No ads — and no `INTERNET` permission to serve them with. The feature list stops where a to-do list is finished.
+**TodoWidget is the opposite of all three.** The widget **is** the app. No ads, no analytics, and no account unless you want one. The feature list stops where a to-do list is finished.
 
 ---
 
@@ -68,7 +69,7 @@ I kept installing to-do apps and kept uninstalling them for the same three reaso
 - **Share a list as text.** One tap sends "Shopping • Milk • Eggs…" to WhatsApp, Messages or anywhere else.
 - **Drag to reorder**, **undo** any delete.
 - **Light / Dark / System**, in the ⋮ menu.
-- No accounts, no onboarding, no sync setup.
+- No account needed. Sign in only if you want your lists on your PC too.
 
 ---
 
@@ -82,6 +83,31 @@ See something on YouTube, Facebook or LinkedIn you want to get back to? **Share 
   app for a YouTube link, the browser otherwise.
 - Pasting a link into the app's input does the same thing, and any task can get a link later from
   its ⋮ menu.
+
+---
+
+## On your PC too (optional)
+
+Sign in on the phone (⋮ → **Sync & devices**) and your lists follow you to Windows. Pin any
+list to the desktop as a widget.
+
+- **The whole app, on the PC too.** Same screen as the phone: lists as chips, tasks as cards, an
+  input at the bottom (Ctrl+N), copy, edit, delete with undo.
+- **Tiny.** A tray app on the WebView2 that Windows already has, not a bundled browser.
+  The installer is a few megabytes.
+- **Widgets live on the desktop**, under your windows, and come back where you left them, even
+  after a restart.
+- **Add, tick, edit, delete** from the desktop widget. It shows on the phone in seconds.
+- **Make, rename, recolour and delete lists** on the PC too, from the tray window. Same as the
+  phone, including "reset every morning".
+- **Connecting a PC is one code.** The PC shows eight characters, and you type them on your
+  phone. The PC never asks for your Google password. Remove it from the phone and it loses
+  access immediately.
+- **Works offline on both sides.** Edits wait and sync when the connection is back. When the
+  phone and the PC change the same list, the later change wins, task by task, so ticking on one
+  and editing on the other keeps both.
+
+Setting up the cloud project for your own build: [docs/SYNC_SETUP.md](docs/SYNC_SETUP.md).
 
 ---
 
@@ -104,21 +130,27 @@ is read.
 
 ## Privacy
 
-No account, no analytics, no sync. Tasks live in one JSON file in app-private storage and never
-leave the device.
+No analytics, no ads. **Without an account, tasks live in one JSON file in app-private storage
+and never leave the device.** Firebase isn't even started until you sign in.
 
-**The app does not request `INTERNET`** — it could not phone home if it wanted to. A saved link is
-only stored as text; opening it hands it to your browser or the site's own app. The only
-permission written by app code is `RECEIVE_BOOT_COMPLETED`, so widgets survive a restart. The rest
-(`WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`) come from WorkManager, pulled in
-transitively by Glance.
+Sign in, and your lists are stored in Firebase so the phone and your PCs can share them. Nothing
+else is sent. **Delete account** in the app removes all of it from the cloud.
+[Privacy policy](docs/PRIVACY_POLICY.md).
+
+A saved link is only stored as text; opening it hands it to your browser or the site's own app.
+Permissions written by app code are `RECEIVE_BOOT_COMPLETED` (widgets survive a restart) and
+`INTERNET` (only used for sync). The rest come from libraries: `WAKE_LOCK`,
+`ACCESS_NETWORK_STATE` and `FOREGROUND_SERVICE` from WorkManager (pulled in by Glance), and
+`READ_GSERVICES` from Google Play services, which Google sign-in runs on.
 
 ---
 
 ## Tech
 
 **Kotlin** · **Jetpack Compose** + Material 3 · **Glance** for the widgets · **DataStore** with a
-JSON codec · min SDK 26, target 36 · R8 with resource shrinking.
+JSON codec · min SDK 26, target 36 · R8 with resource shrinking. Optional sync: **Firebase Auth +
+Cloud Firestore**, Google sign-in through **Credential Manager**. PC app: **Tauri 2** (Rust +
+WebView2) with a TypeScript front end and no framework.
 
 One source of truth: the app, the quick-add sheet and every widget read the same DataStore. Writes
 are atomic read-modify-write, so two widgets tapping the same list cannot lose an update.
@@ -128,7 +160,11 @@ app/src/main/java/com/simpletodo/
 ├── data/      models, JSON, DataStore, repository
 ├── ui/        home screen, dialogs, view model, theme
 ├── quickadd/  the sheets over the home screen: quick add, task options, share
+├── sync/      optional account, merge, Firestore sync, linking PCs
 └── widget/    Glance widgets, actions, sizing, config
+
+desktop/       the Windows app: tray hub (src/hub.ts), desktop widgets (src/widget.ts), Rust shell
+firebase/      Firestore security rules
 ```
 
 ---
@@ -141,7 +177,12 @@ app/src/main/java/com/simpletodo/
 ```
 
 Signing is picked up from a `keystore.properties` in the project root; without one the release
-build still configures and comes out unsigned.
+build still configures and comes out unsigned. Sync is picked up from `app/google-services.json`;
+without it the app builds without sign-in. See [docs/SYNC_SETUP.md](docs/SYNC_SETUP.md).
+
+```bash
+cd desktop && npm install && npm run tauri build   # Windows installer
+```
 
 > **R8 note:** Glance routes every widget render through a WorkManager job, and WorkManager
 > instantiates its collaborators reflectively. `app/proguard-rules.pro` keeps the constructors it
